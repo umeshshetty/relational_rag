@@ -1,0 +1,14 @@
+# Virtual environment
+venv/
+__pycache__/
+*.pyc
+
+# DuckDB warehouse (auto-generated from CSV)
+sales.duckdb
+sales.duckdb.wal
+
+# Large data files
+*.csv
+
+# OS files
+.DS_Store
