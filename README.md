@@ -63,27 +63,28 @@ User Query → Python Router (deterministic) → SQL Chain ─or─ Qdrant Searc
 docker run -d -p 6333:6333 qdrant/qdrant
 
 # 2. Setup environment
-cd qdrant_rag
+cd relational_rag
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
 # 3. Ingest sample data into Qdrant (one-time)
-python3 ingest_qdrant.py
+python3 scripts/ingest_qdrant.py
 
 # 4. Launch the web UI
-python3 app.py
+python3 scripts/app.py
 # Open http://localhost:7860
 ```
 
-## Files
+## Folder Structure
 
-| File | Purpose |
+| Path | Purpose |
 |------|---------|
-| `hybrid_agent.py` | Main pipeline — router, SQL chain, semantic search, synthesis |
-| `app.py` | Gradio web UI |
-| `ingest_qdrant.py` | Vector database ingestion script |
-| `query_qdrant.py` | Standalone Qdrant query script |
+| `scripts/hybrid_agent.py` | Main pipeline — router, SQL chain, semantic search, synthesis |
+| `scripts/app.py` | Gradio web UI |
+| `scripts/ingest_qdrant.py` | Vector database ingestion script |
+| `scripts/query_qdrant.py` | Standalone Qdrant query script |
+| `db/sales.duckdb` | DuckDB warehouse (auto-created from CSV) |
 
 ## Example Queries
 
