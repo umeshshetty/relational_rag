@@ -1,24 +1,20 @@
 """
-Hybrid RAG v2 — Deterministic Router Architecture
+Text-to-SQL Agent
 ===================================================
-Uses a Python keyword router (no LLM) to dispatch queries to either:
-  1. Text-to-SQL chain (LLM outputs raw SQL only, no JSON)
-  2. Qdrant semantic search (vector similarity)
-Then synthesizes the answer with a final LLM call.
+Uses LangChain and Ollama to dispatch semantic queries directly 
+to a DuckDB data warehouse via SQL.
 """
 
 import os
 import re
 import duckdb
-from langchain_qdrant import QdrantVectorStore
-from qdrant_client import QdrantClient
-from langchain_ollama import OllamaEmbeddings, ChatOllama
+from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage, SystemMessage
 
 # ── 1. Database Setup ──────────────────────────────────────────────
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 db_file = os.path.join(SCRIPT_DIR, "..", "db", "sales.duckdb")
-csv_path = "/Users/ushetty/Documents/rag_test/CustomerSales_20250219.csv"
+csv_path = "/Users/umeshshetty/REPO/rag_test/CustomerSales_20250219.csv"
 
 if not os.path.exists(db_file):
     print("Initial startup: Creating DuckDB data warehouse from CSV...")
@@ -30,55 +26,9 @@ if not os.path.exists(db_file):
 conn = duckdb.connect(db_file, read_only=True)
 
 # ── 2. LLM Setup ──────────────────────────────────────────────────
-llm = ChatOllama(model="llama3.2:latest", temperature=0)
+llm = ChatOllama(model="gpt-oss:20b", temperature=0)
 
-# ── 3. Deterministic Router (NO LLM) ─────────────────────────────
-
-SQL_KEYWORDS = [
-    # Aggregation / analytics
-    "how many", "how much", "total", "sum", "average", "avg", "count",
-    "top", "most", "least", "highest", "lowest", "maximum", "minimum",
-    "revenue", "sales", "spent", "spend", "purchased", "bought", "purchase",
-    "stats", "statistics", "breakdown",
-    # Exact lookups
-    "who", "what is", "what did", "which", "list", "show me",
-    # Date-based
-    "month", "year", "date", "january", "february", "march", "april",
-    "may", "june", "july", "august", "september", "october", "november", "december",
-    "q1", "q2", "q3", "q4", "quarter", "2022", "2023", "2024", "2025",
-]
-
-SEMANTIC_KEYWORDS = [
-    "similar to", "related to", "like", "recommend", "suggest",
-    "find me something", "what kind of", "category", "type of",
-]
-
-def classify_query(question: str) -> str:
-    """Deterministic routing — no LLM needed."""
-    q = question.lower()
-    
-    # Check for email addresses or customer codes — always SQL
-    if re.search(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', q):
-        return "sql"
-    if re.search(r'rm\d{5,}', q, re.IGNORECASE):
-        return "sql"
-    if re.search(r'sr\d{5,}', q, re.IGNORECASE):
-        return "sql"
-    
-    # Check semantic keywords first (more specific)
-    for kw in SEMANTIC_KEYWORDS:
-        if kw in q:
-            return "semantic"
-    
-    # Check SQL keywords
-    for kw in SQL_KEYWORDS:
-        if kw in q:
-            return "sql"
-    
-    # Default to SQL since we have the full dataset there
-    return "sql"
-
-# ── 4. Text-to-SQL Chain (LLM outputs raw SQL only) ──────────────
+# ── 3. Text-to-SQL Chain (LLM outputs raw SQL only) ──────────────
 
 SQL_SYSTEM_PROMPT = """You are a DuckDB SQL expert. Given a user question, output ONLY the raw SQL query. No explanation, no markdown, no code fences — just the SQL.
 
@@ -116,7 +66,7 @@ RULES:
 5. Columns with spaces MUST be double-quoted: "Postal Delivery Code", "PROMOTION NAME"
 6. LIMIT results to 20 rows max for SELECT * queries
 7. Output ONLY the SQL query, nothing else
-8. NEVER abbreviate or rename columns. Use EXACT column names from the schema above.
+8. NEVER abbreviate or rename columns. Use EXACT column names from the schema above. Do NOT hallucinate columns like "tier", "segment", or "rfm" that do not exist.
 9. For "top N" or "highest" questions, use: SELECT col, AGG(val) FROM sales GROUP BY col ORDER BY AGG(val) DESC LIMIT N
 10. Example with spaced columns: SELECT "Postal Delivery Code", AVG(total) AS avg_order FROM sales GROUP BY "Postal Delivery Code" ORDER BY avg_order DESC LIMIT 10
 11. Subqueries used in HAVING or WHERE comparisons MUST return exactly ONE row. Wrap with AVG(), SUM(), or MAX() to ensure a scalar result.
@@ -128,7 +78,8 @@ RULES:
 17. For month-over-month trends: SELECT EXTRACT(MONTH FROM Order_date) AS month, SUM(total) AS revenue FROM sales WHERE EXTRACT(YEAR FROM Order_date)=2024 GROUP BY month ORDER BY month
 18. NEVER use STRFTIME(). ALWAYS use EXTRACT() for date parts. Examples: EXTRACT(YEAR FROM Order_date), EXTRACT(MONTH FROM Order_date), EXTRACT(DOW FROM Order_date), EXTRACT(HOUR FROM Order_date).
 19. For month-over-month GROWTH RATE: WITH monthly AS (SELECT EXTRACT(MONTH FROM Order_date) AS m, SUM(total) AS rev FROM sales WHERE EXTRACT(YEAR FROM Order_date)=2024 GROUP BY m) SELECT m, rev, LAG(rev) OVER (ORDER BY m) AS prev, ROUND(100.0*(rev - LAG(rev) OVER (ORDER BY m)) / LAG(rev) OVER (ORDER BY m), 2) AS growth_pct FROM monthly ORDER BY m
-20. CRITICAL: Values starting with 'RM' (like RM0000000352) are ALWAYS customer_code. Values starting with 'SR' are ALWAYS Order_no. NEVER search these in email_id. Example: WHERE customer_code = 'RM0000000352'"""
+20. CRITICAL: Values starting with 'RM' (like RM0000000352) are ALWAYS customer_code. Values starting with 'SR' are ALWAYS Order_no. NEVER search these in email_id. Example: WHERE customer_code = 'RM0000000352'
+21. For RFM or Tier questions (e.g. "Champions", "At Risk"): There is NO "tier" column. You MUST calculate it using a CTE. Example for Champions (freq > 5) vs At Risk (freq < 2): WITH customer_freq AS (SELECT customer_code, COUNT(DISTINCT Order_no) as freq FROM sales GROUP BY customer_code), assigned_tiers AS (SELECT customer_code, CASE WHEN freq >= 5 THEN 'Champions' WHEN freq <= 2 THEN 'At Risk' ELSE 'Average' END AS tier FROM customer_freq) SELECT ... FROM sales JOIN assigned_tiers USING (customer_code)"""
 
 def _sanitize_sql(raw_sql: str) -> str:
     """Clean up common LLM SQL formatting issues."""
@@ -174,30 +125,16 @@ def run_sql_query(question: str) -> tuple[str, str]:
                 if "STRFTIME" in error_msg or "strftime" in error_msg:
                     hint = "\nHINT: Do NOT use STRFTIME. Use EXTRACT() instead: EXTRACT(YEAR FROM Order_date), EXTRACT(MONTH FROM Order_date)"
                 if "not found" in error_msg.lower() and "FROM clause" in error_msg:
-                    hint = "\nHINT: Make sure every SELECT has FROM sales. Use exact column names from the schema."
-                
+                    hint = "\nHINT: Make sure every SELECT has FROM sales. Use exact column names from the schema. DO NOT make up columns like 'tier' or 'rfm'."
+                if "Binder Error: Referenced column" in error_msg:
+                    hint = f"\nHINT: The column you tried to use does not exist in the schema. Please ONLY use exact columns from the provided list."
+                    
                 messages.append(response)
                 messages.append(HumanMessage(content=f"That SQL failed with this error: {error_msg}{hint}\nPlease fix the query. Output ONLY the corrected SQL."))
             else:
                 return f"SQL execution error: {error_msg}", raw_sql
 
-# ── 5. Semantic Search (Qdrant) ───────────────────────────────────
-
-def run_semantic_search(question: str) -> str:
-    """Search the Qdrant vector store for semantically similar records."""
-    print(f"\n[Semantic] Searching Qdrant for: {question}")
-    client = QdrantClient("http://localhost:6333")
-    embeddings = OllamaEmbeddings(model="llama3.2:latest")
-    vectorstore = QdrantVectorStore(
-        client=client,
-        collection_name="sales_transactions",
-        embedding=embeddings,
-        content_payload_key="text"
-    )
-    docs = vectorstore.similarity_search(question, k=10)
-    return "\n".join([doc.page_content for doc in docs])
-
-# ── 6. Answer Synthesis ───────────────────────────────────────────
+# ── 4. Answer Synthesis ───────────────────────────────────────────
 
 def synthesize_answer(question: str, raw_data: str) -> str:
     """Have the LLM turn raw data into a clean English answer."""
@@ -207,42 +144,34 @@ def synthesize_answer(question: str, raw_data: str) -> str:
     ])
     return response.content
 
-# ── 7. Main Pipeline ─────────────────────────────────────────────
+# ── 5. Main Pipeline ─────────────────────────────────────────────
 
-def query_hybrid(user_input: str) -> tuple[str, str]:
+def query_agent(user_input: str) -> tuple[str, str]:
     """Main entry point. Returns (answer, thought_process)."""
     
-    # Route
-    route = classify_query(user_input)
-    thoughts = f"📍 Route: {route.upper()}\n"
+    thoughts = "📍 Route: SQL Data Warehouse\n"
     
-    if route == "sql":
-        # Text-to-SQL chain
-        raw_data, generated_sql = run_sql_query(user_input)
-        thoughts += f"📝 Generated SQL:\n{generated_sql}\n"
-        
-        # Check if it was an error
-        if raw_data.startswith("SQL execution error"):
-            thoughts += f"❌ {raw_data}\n"
-            answer = f"I encountered a database error. The SQL I generated was:\n`{generated_sql}`\n\nError: {raw_data}"
-        else:
-            answer = synthesize_answer(user_input, raw_data)
+    # Text-to-SQL chain
+    raw_data, generated_sql = run_sql_query(user_input)
+    thoughts += f"📝 Generated SQL:\n{generated_sql}\n"
+    
+    # Check if it was an error
+    if raw_data.startswith("SQL execution error"):
+        thoughts += f"❌ {raw_data}\n"
+        answer = f"I encountered a database error. The SQL I generated was:\n`{generated_sql}`\n\nError: {raw_data}"
     else:
-        # Semantic search
-        raw_data = run_semantic_search(user_input)
-        thoughts += "🔍 Searched Qdrant vector store\n"
         answer = synthesize_answer(user_input, raw_data)
     
     return answer, thoughts
 
-# ── 8. CLI ────────────────────────────────────────────────────────
+# ── 6. CLI ────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     import sys
     if len(sys.argv) > 1:
         question = sys.argv[1]
-        ans, thought = query_hybrid(question)
-        print("\n--- ROUTING & THOUGHTS ---")
+        ans, thought = query_agent(question)
+        print("\n--- PROCESS & THOUGHTS ---")
         print(thought)
         print("\n--- FINAL ANSWER ---")
         print(ans)

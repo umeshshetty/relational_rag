@@ -1,5 +1,5 @@
 import gradio as gr
-from hybrid_agent import query_hybrid
+from hybrid_agent import query_agent
 
 # Custom CSS for a more premium look
 custom_css = """
@@ -19,14 +19,14 @@ body { background-color: #f4f4f9; font-family: 'Inter', sans-serif; }
 
 def respond(message, history):
     # Call the hybrid RAG pipeline
-    answer, thought_process = query_hybrid(message)
+    answer, thought_process = query_agent(message)
     
     # Only return the clean answer — thought process stays in server logs
     return answer
 
 with gr.Blocks(css=custom_css, theme=gr.themes.Soft()) as demo:
     gr.Markdown("<h1 class='chatbot-title'>🛒 Smart Retail AI Assistant</h1>")
-    gr.Markdown("<p class='chatbot-desc'>Powered by DuckDB SQL & Qdrant Vector Search. Ask about sales trends, exact customer purchases, or specific products.</p>")
+    gr.Markdown("<p class='chatbot-desc'>Powered by DuckDB SQL Data Warehouse & Ollama Text-to-SQL. Ask about sales trends, exact customer purchases, or specific products.</p>")
     
     chat_interface = gr.ChatInterface(
         respond,
