@@ -202,8 +202,8 @@ def run_semantic_search(question: str) -> str:
 def synthesize_answer(question: str, raw_data: str) -> str:
     """Have the LLM turn raw data into a clean English answer."""
     response = llm.invoke([
-        SystemMessage(content="You are a helpful retail data analyst. Given the user's question and raw database results, provide a clear, concise summary answer. Use bullet points or tables if helpful. Do NOT output any SQL or code."),
-        HumanMessage(content=f"User question: {question}\n\nRaw data from database:\n{raw_data}")
+        SystemMessage(content="You are a helpful retail data analyst. Given the user's question and raw database results, provide a clear, concise summary answer. Use bullet points or tables if helpful. CRITICAL RULE: NEVER start your answer with phrases like 'Based on the raw data', 'According to the data provided', or 'Here is a summary'. Just give the answer directly. Do NOT output any SQL or code."),
+        HumanMessage(content=f"User question: {question}\n\nDatabase results:\n{raw_data}")
     ])
     return response.content
 

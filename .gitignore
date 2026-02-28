@@ -12,3 +12,14 @@ sales.duckdb.wal
 
 # OS files
 .DS_Store
+
+# Excel files
+*.xlsx
+*.xls
+*.xlsm
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+db/
